@@ -586,6 +586,10 @@ aws logs tail /aws/lambda/bose-bridge --region eu-north-1 --follow
     (`margeAccountUUID` not empty) and the speaker synced presets from `/full`.
     Reboot once more; the speaker drops the account because it is not listed
     in `<devices>`. Then run `./scripts/setup-presets.sh` again.
+  - The physical preset buttons do nothing after `make configure-speaker` /
+    `make pair-speaker`, while `POST :8090/key` (`PRESET_N`) and `/select`
+    still play: unplug the speaker for about 30 seconds and plug it back in.
+    `sys reboot` alone did not bring the buttons back.
 
 ## 13. Future Improvements (If SSH Access)
 

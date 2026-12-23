@@ -151,6 +151,7 @@ pair-speaker:
 		exit 1; \
 	fi
 	./scripts/setup-presets.sh "$(SPEAKER_IP)"
+	@echo "If the physical preset buttons do not respond, unplug the speaker for 30 seconds."
 
 clean:
 	rm -rf "$(OUT_DIR)"
