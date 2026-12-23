@@ -16,8 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"bose-bridge/config"
-
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
 )
@@ -673,86 +671,9 @@ func providerSettingsXML(accountID string) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><providerSettings><providerSetting><boseId>%s</boseId><keyName>ELIGIBLE_FOR_TRIAL</keyName><value>true</value><providerId>14</providerId></providerSetting></providerSettings>`, accountID)
 }
 
-// accountDeviceIDs returns the speaker device IDs (MAC, e.g. 6064054D6DFF)
-// listed in BOSE_DEVICE_IDS (comma separated). The speaker drops its
-// margeAccountUUID if it does not find itself in the account's device list.
-func accountDeviceIDs() []string {
-	var ids []string
-	for _, id := range strings.Split(os.Getenv("BOSE_DEVICE_IDS"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
-type presetChannel struct {
-	Slot      int    `json:"slot"`
-	Name      string `json:"name"`
-	StreamURL string `json:"streamUrl"`
-}
-
-// presetChannels returns the presets embedded from config/presets.json.
-func presetChannels() []presetChannel {
-	var cfg struct {
-		Channels []presetChannel `json:"channels"`
-	}
-	if err := json.Unmarshal(config.PresetsJSON, &cfg); err != nil {
-		logInfof("invalid embedded presets.json: %v", err)
-		return nil
-	}
-	return cfg.Channels
-}
-
-// presetLocation encodes a preset exactly like scripts/setup-presets.sh does.
-func presetLocation(c presetChannel) string {
-	raw := fmt.Sprintf(`{"streamUrl":"%s","imageUrl":"","name":"%s"}`, c.StreamURL, c.Name)
-	return base64.RawURLEncoding.EncodeToString([]byte(raw))
-}
-
-func xmlText(b *strings.Builder, s string) {
-	_ = xml.EscapeText(b, []byte(s))
-}
-
-// accountPresetsXML lists the presets the speaker syncs from the account on
-// boot. Without them the speaker clears its local presets.
-func accountPresetsXML(now string) string {
-	var b strings.Builder
-	b.WriteString("<presets>")
-	for _, c := range presetChannels() {
-		fmt.Fprintf(&b, `<preset buttonNumber="%d"><containerArt></containerArt><contentItemType>stationurl</contentItemType><createdOn>%s</createdOn><location>`, c.Slot, now)
-		xmlText(&b, presetLocation(c))
-		b.WriteString("</location><name>")
-		xmlText(&b, c.Name)
-		b.WriteString("</name><username>")
-		xmlText(&b, c.Name)
-		b.WriteString("</username>")
-		b.WriteString(customStationsSourceXML(now))
-		b.WriteString("<updatedOn>" + now + "</updatedOn></preset>")
-	}
-	b.WriteString("</presets>")
-	return b.String()
-}
-
-func customStationsSourceXML(now string) string {
-	return `<source id="11" type="Audio"><createdOn>` + now + `</createdOn><credential type="token"></credential><name></name><sourceproviderid>11</sourceproviderid><sourcename>Custom Stations</sourcename><sourceSettings></sourceSettings><updatedOn>` + now + `</updatedOn><username></username></source>`
-}
-
-func accountDevicesXML(now string) string {
-	var b strings.Builder
-	for _, id := range accountDeviceIDs() {
-		b.WriteString(`<device deviceid="`)
-		xmlText(&b, id)
-		b.WriteString(`"><createdOn>` + now + `</createdOn><name>SoundTouch</name>`)
-		b.WriteString(accountPresetsXML(now))
-		b.WriteString(`<recents></recents><updatedOn>` + now + `</updatedOn></device>`)
-	}
-	return b.String()
-}
-
 func accountFullXML(accountID string) string {
 	now := time.Now().UTC().Format(time.RFC3339)
-	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><account id="%s"><accountStatus>OK</accountStatus><devices>`+accountDevicesXML(now)+`</devices><mode>global</mode><preferredLanguage>en</preferredLanguage><providerSettings><providerSetting><boseId>%s</boseId><keyName>ELIGIBLE_FOR_TRIAL</keyName><value>true</value><providerId>14</providerId></providerSetting></providerSettings><sources><source id="11" type="Audio"><createdOn>%s</createdOn><credential type="token"></credential><name></name><sourceproviderid>11</sourceproviderid><sourcename>Custom Stations</sourcename><sourceSettings></sourceSettings><updatedOn>%s</updatedOn><username></username></source></sources></account>`, accountID, accountID, now, now)
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><account id="%s"><accountStatus>OK</accountStatus><devices></devices><mode>global</mode><preferredLanguage>en</preferredLanguage><providerSettings><providerSetting><boseId>%s</boseId><keyName>ELIGIBLE_FOR_TRIAL</keyName><value>true</value><providerId>14</providerId></providerSetting></providerSettings><sources><source id="11" type="Audio"><createdOn>%s</createdOn><credential type="token"></credential><name></name><sourceproviderid>11</sourceproviderid><sourcename>Custom Stations</sourcename><sourceSettings></sourceSettings><updatedOn>%s</updatedOn><username></username></source></sources></account>`, accountID, accountID, now, now)
 }
 
 func accountSourcesXML() string {

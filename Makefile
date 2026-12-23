@@ -10,8 +10,10 @@ GOARCH_TARGET ?= arm64
 CGO_ENABLED_TARGET ?= 0
 AWS_REGION ?= eu-north-1
 STACK_NAME ?= bose-bridge
+# Any account ID works; it is only used once for pairing (see pair-speaker).
+ACCOUNT_ID ?= 1234567
 
-.PHONY: help build build-local test lint fmt-check fix run-local sam-build deploy destroy configure-speaker clean build-BridgeFunction
+.PHONY: help build build-local test lint fmt-check fix run-local sam-build deploy destroy configure-speaker pair-speaker clean build-BridgeFunction
 
 help:
 	@echo "Targets:"
@@ -24,7 +26,8 @@ help:
 	@echo "  make sam-build     Run SAM build in infra/aws"
 	@echo "  make deploy        Deploy stack manually via SAM"
 	@echo "  make destroy       Destroy stack manually via SAM"
-	@echo "  make configure-speaker SPEAKER_IP=<ip>  Configure speaker via ETAP using deployed Lambda URL"
+	@echo "  make configure-speaker SPEAKER_IP=<ip>  Configure speaker via ETAP using deployed Lambda URL, then pair it"
+	@echo "  make pair-speaker SPEAKER_IP=<ip>       One-time pairing for LOCAL_INTERNET_RADIO, then write presets"
 	@echo "  make clean         Remove local build artifacts"
 	@echo "  make build         Alias for build-local"
 
@@ -67,7 +70,7 @@ run-local:
 sam-build:
 	cd infra/aws && sam build --template-file template.yaml --build-in-source
 
-deploy:
+deploy: sam-build
 	cd infra/aws && sam deploy \
 		--stack-name "$(STACK_NAME)" \
 		--capabilities CAPABILITY_IAM \
@@ -108,6 +111,46 @@ configure-speaker:
 	echo "Reboot"; \
 	printf "sys reboot\r\n" | nc -w3 "$(SPEAKER_IP)" 17000; \
 	echo "Speaker configured and rebooting."
+	@echo "Waiting for speaker to come back up..."; \
+	sleep 30; \
+	for i in $$(seq 1 36); do \
+		curl -s -m 3 -o /dev/null "http://$(SPEAKER_IP):8090/info" && break; \
+		sleep 5; \
+	done
+	@$(MAKE) --no-print-directory pair-speaker SPEAKER_IP="$(SPEAKER_IP)"
+
+# One-time pairing that gives the speaker the LOCAL_INTERNET_RADIO source.
+# The bridge never lists the speaker in the account, so the speaker drops the
+# account on the next boot but keeps the source. Presets then stay local
+# (scripts/setup-presets.sh) and survive reboots and power loss.
+pair-speaker:
+	@if [ -z "$(SPEAKER_IP)" ]; then \
+		echo "Error: SPEAKER_IP is required, e.g.: make pair-speaker SPEAKER_IP=192.168.1.xxx"; \
+		exit 1; \
+	fi
+	@echo "Pair speaker with account $(ACCOUNT_ID)"; \
+	result="$$(curl -s -m 15 -X POST "http://$(SPEAKER_IP):8090/setMargeAccount" \
+		-d "<PairDeviceWithAccount><accountId>$(ACCOUNT_ID)</accountId><userAuthToken>bridge</userAuthToken></PairDeviceWithAccount>")"; \
+	if ! echo "$$result" | grep -q "<margeAccountUUID>$(ACCOUNT_ID)</margeAccountUUID>"; then \
+		echo "Error: pairing failed: $$result"; \
+		exit 1; \
+	fi; \
+	sleep 10; \
+	echo "Reboot (the speaker drops the account and keeps the source)"; \
+	printf "sys reboot\r\n" | nc -w3 "$(SPEAKER_IP)" 17000; \
+	sleep 30; \
+	for i in $$(seq 1 36); do \
+		curl -s -m 3 -o /dev/null "http://$(SPEAKER_IP):8090/info" && break; \
+		sleep 5; \
+	done; \
+	sleep 20; \
+	if curl -s -m 5 "http://$(SPEAKER_IP):8090/sources" | grep -q 'LOCAL_INTERNET_RADIO"[^>]*status="READY"'; then \
+		echo "LOCAL_INTERNET_RADIO is READY."; \
+	else \
+		echo "Error: LOCAL_INTERNET_RADIO is not READY, check http://$(SPEAKER_IP):8090/sources"; \
+		exit 1; \
+	fi
+	./scripts/setup-presets.sh "$(SPEAKER_IP)"
 
 clean:
 	rm -rf "$(OUT_DIR)"

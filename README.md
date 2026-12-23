@@ -131,8 +131,15 @@ The dev container includes Go, AWS CLI, SAM CLI, make, jq, nc, and telnet.
     POST /marge/streaming/support/power_on
       - Returns {} during speaker boot
 
+    POST /marge/streaming/account/{id}/device/
+      - Acknowledges setMargeAccount pairing (returns <device>)
+
     GET  /marge/streaming/account/{id}/full
       - Returns account data with LOCAL_INTERNET_RADIO source
+      - <devices> is always empty (see section 8.2, account pairing)
+
+    GET  /marge/streaming/account/{id}/device/{deviceId}/group/
+      - Returns an empty <groups/> (no stereo pair)
 
     GET  /bmx/registry/v1/services
       - BMX registry, points the orion service to this server
@@ -194,8 +201,9 @@ Note:
   - AWS deploy is optional.
   - The verified working setup in this repo also runs on a local machine at a fixed LAN IP and port.
 
-After that, deployment is triggered automatically on push to main when
-cmd/bose-cloud-bridge/, infra/aws/, or go.mod changes.
+Deploys are manual. After merging to main, run the `Deploy – AWS` workflow in
+GitHub Actions (or `gh workflow run aws-deploy.yml`), or run `make deploy`
+locally (it builds first).
 
 ## 8. Speaker Configuration (Run Once via ETAP)
 
@@ -294,7 +302,8 @@ If using AWS Lambda (deployed stack):
 make configure-speaker SPEAKER_IP=$SPEAKER_IP
 ```
 
-This fetches the Lambda URL internally and sends all ETAP commands in one step.
+This fetches the Lambda URL internally, sends all ETAP commands, waits for the
+reboot and then runs `make pair-speaker` (see account pairing below).
 
 If using a local/LAN bridge instead:
 
@@ -309,6 +318,9 @@ printf "envswitch boseurls set http://$BRIDGE_HOSTPORT http://$BRIDGE_HOSTPORT\r
   | nc -w3 "$SPEAKER_IP" 17000
 
 printf "sys reboot\r\n" | nc -w3 "$SPEAKER_IP" 17000
+
+# after the reboot
+make pair-speaker SPEAKER_IP=$SPEAKER_IP
 ```
 
 Notes:
@@ -326,13 +338,36 @@ curl http://$SPEAKER_IP:8090/sources
 
 Expected after a successful bridge boot:
 
-- `/info` shows a `margeAccountUUID` (an empty value has also been observed to work depending on setup).
+- `/info` shows an empty `margeAccountUUID`.
 - `/sources` contains `LOCAL_INTERNET_RADIO` with status `READY`.
+- `/presets` contains the channels from `config/presets.json`.
 
-Notes:
+Account pairing (`make pair-speaker`, run once):
 
-- In the working flow, `margeAccountUUID` is assigned automatically during boot, but the speaker has also been observed to work with it left empty.
-- No manual `setMargeAccount` step is required once `margeServerUrl` and `bmxRegistryUrl` are correct.
+- The speaker only gets the `LOCAL_INTERNET_RADIO` source from a marge
+  account. Without it, presets fail with `UNKNOWN_SOURCE_ERROR` /
+  `INVALID_SOURCE`.
+- While an account is set, the speaker replaces its presets with the ones in
+  `/account/{id}/full` on every boot.
+- The bridge never lists the speaker in `<devices>`. So the speaker is paired
+  once (it gets the source), drops the account on the next boot, and keeps
+  `LOCAL_INTERNET_RADIO`. From then on no account is set, presets are local
+  and survive reboots and power loss, and nothing is stored in AWS.
+- `make pair-speaker` does: `setMargeAccount` (any account ID, default
+  `1234567`), reboot, check that `LOCAL_INTERNET_RADIO` is `READY`, then
+  `./scripts/setup-presets.sh`.
+- Manual equivalent:
+
+```sh
+curl -X POST "http://$SPEAKER_IP:8090/setMargeAccount" \
+  -d '<PairDeviceWithAccount><accountId>1234567</accountId><userAuthToken>bridge</userAuthToken></PairDeviceWithAccount>'
+printf "sys reboot\r\n" | nc -w3 "$SPEAKER_IP" 17000
+# after the reboot: margeAccountUUID empty, LOCAL_INTERNET_RADIO READY
+./scripts/setup-presets.sh "$SPEAKER_IP"
+```
+
+- Do not run `removeMargeAccount`: it also removes `LOCAL_INTERNET_RADIO`.
+  Run `make pair-speaker` again if the source is gone.
 - If `LOCAL_INTERNET_RADIO` does not appear immediately after changing URLs, reboot the speaker again and re-check `/info` and `/sources`.
 
 ## 9. Radio Channels
@@ -346,7 +381,9 @@ Presets are defined in `config/presets.json`:
 
 - Slots 1-6: P1, P2, P3, P4, Voxpop, Klassiskt.
 - Each preset includes `streamUrl` and display name.
-- Presets are written directly to the speaker via `/storePreset`.
+- Presets are written directly to the speaker via `/storePreset` and stay on
+  the speaker (no account is set, see section 8.2). Changing channels needs
+  no deploy.
 - The stored `location` is base64url JSON, so playback resolves through `LOCAL_INTERNET_RADIO` on the bridge.
 
 Automated setup:
@@ -527,6 +564,28 @@ printf "getpdo CurrentSystemConfiguration\r\n" | nc -w3 "$SPEAKER_IP" 17000
 
   Inspect margeServerUrl and bmxRegistryUrl in the output to confirm what
   URLs are currently active on the speaker.
+
+4. See every request the speaker makes to the Lambda bridge:
+
+```sh
+aws lambda update-function-configuration --function-name bose-bridge \
+  --region eu-north-1 --environment "Variables={LOG_LEVEL=debug}"
+aws logs tail /aws/lambda/bose-bridge --region eu-north-1 --follow
+```
+
+  Only `power_on` is logged at the default level. The next deploy resets the
+  environment.
+
+5. Known symptoms:
+
+  - `/sources` has no `LOCAL_INTERNET_RADIO`, presets give `INVALID_SOURCE`:
+    run `make pair-speaker`.
+  - `setMargeAccount` returns `SET_MARGE_ACCOUNT_ERROR` (1038): the bridge did
+    not answer `POST /account/{id}/device/`.
+  - Presets disappear after a reboot: an account is still set
+    (`margeAccountUUID` not empty) and the speaker synced presets from `/full`.
+    Reboot once more; the speaker drops the account because it is not listed
+    in `<devices>`. Then run `./scripts/setup-presets.sh` again.
 
 ## 13. Future Improvements (If SSH Access)
 
