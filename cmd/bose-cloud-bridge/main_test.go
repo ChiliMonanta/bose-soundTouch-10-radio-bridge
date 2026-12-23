@@ -207,6 +207,65 @@ func TestBuildMux_AccountDevice_DeleteReturnsOK(t *testing.T) {
 	}
 }
 
+func TestBuildMux_AccountFull_ListsConfiguredDevices(t *testing.T) {
+	t.Setenv("BOSE_DEVICE_IDS", " 6064054D6DFF , AABBCCDDEEFF")
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodGet, "/streaming/account/1234567/full", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	body := rr.Body.String()
+	for _, id := range []string{"6064054D6DFF", "AABBCCDDEEFF"} {
+		if !strings.Contains(body, `<device deviceid="`+id+`">`) {
+			t.Fatalf("expected device %s in body, got %s", id, body)
+		}
+	}
+}
+
+func TestBuildMux_AccountFull_DeviceHasEmbeddedPresets(t *testing.T) {
+	t.Setenv("BOSE_DEVICE_IDS", "6064054D6DFF")
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodGet, "/streaming/account/1234567/full", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	body := rr.Body.String()
+	// Same location as scripts/setup-presets.sh produces for slot 1 (P1).
+	wantLocation := "eyJzdHJlYW1VcmwiOiJodHRwczovL2xpdmUxLnNyLnNlL3AxLWFhYy0zMjAiLCJpbWFnZVVybCI6IiIsIm5hbWUiOiJQMSJ9"
+	for _, want := range []string{`<preset buttonNumber="1">`, "<location>" + wantLocation + "</location>", `<preset buttonNumber="6">`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in body, got %s", want, body)
+		}
+	}
+}
+
+func TestBuildMux_DeviceGroup_ReturnsEmptyGroups(t *testing.T) {
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodGet, "/streaming/account/1234567/device/6064054D6DFF/group/", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "<groups/>") {
+		t.Fatalf("expected 200 with <groups/>, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestBuildMux_AccountFull_NoDevicesByDefault(t *testing.T) {
+	t.Setenv("BOSE_DEVICE_IDS", "")
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodGet, "/streaming/account/1234567/full", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	if !strings.Contains(rr.Body.String(), "<devices></devices>") {
+		t.Fatalf("expected empty devices, got %s", rr.Body.String())
+	}
+}
+
 func TestParseAccountID_EmptyReturnsUnknown(t *testing.T) {
 	got := parseAccountID("/marge/streaming/account//full", "/full")
 	if got != "unknown" {
