@@ -177,6 +177,36 @@ func TestBuildMux_AccountFull_ParsesAccountID(t *testing.T) {
 	}
 }
 
+func TestBuildMux_AccountDevice_PairReturnsDeviceXML(t *testing.T) {
+	for _, path := range []string{"/streaming/account/1234567/device/", "/marge/streaming/account/1234567/device/"} {
+		mux := buildMux()
+		body := strings.NewReader(`<device deviceid="6064054D6DFF"><name>SoundTouch 10</name></device>`)
+		req := httptest.NewRequest(http.MethodPost, path, body)
+		rr := httptest.NewRecorder()
+
+		mux.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("%s: expected 201, got %d", path, rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), `deviceid="6064054D6DFF"`) {
+			t.Fatalf("%s: expected device id in body, got %s", path, rr.Body.String())
+		}
+	}
+}
+
+func TestBuildMux_AccountDevice_DeleteReturnsOK(t *testing.T) {
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodDelete, "/streaming/account/1234567/device/6064054D6DFF", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+}
+
 func TestParseAccountID_EmptyReturnsUnknown(t *testing.T) {
 	got := parseAccountID("/marge/streaming/account//full", "/full")
 	if got != "unknown" {

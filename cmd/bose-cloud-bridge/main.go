@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log"
@@ -290,6 +291,10 @@ func buildMux() *http.ServeMux {
 
 func registerAccountHandlers(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc(prefix+"/account/", func(w http.ResponseWriter, r *http.Request) {
+		if isAccountDevicePath(r.URL.Path) {
+			accountDevice(w, r)
+			return
+		}
 		if !(strings.HasSuffix(r.URL.Path, "/full") || strings.HasSuffix(r.URL.Path, "/provider_settings") || strings.HasSuffix(r.URL.Path, "/sources")) {
 			http.NotFound(w, r)
 			return
@@ -304,6 +309,74 @@ func registerAccountHandlers(mux *http.ServeMux, prefix string) {
 		}
 		accountFull(w, r)
 	})
+}
+
+// isAccountDevicePath matches /account/{accountId}/device[/...], which the
+// speaker calls when it is paired with an account (setMargeAccount).
+func isAccountDevicePath(path string) bool {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == "account" && parts[i+2] == "device" {
+			return true
+		}
+	}
+	return false
+}
+
+type deviceRequest struct {
+	DeviceID  string `xml:"deviceid,attr"`
+	Name      string `xml:"name"`
+	IPAddress string `xml:"ipaddress"`
+}
+
+// accountDevice acknowledges device pairing and removal so the speaker accepts
+// the account and stores margeAccountUUID.
+func accountDevice(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	logDebugf("account_device method=%s path=%s body=%q", r.Method, r.URL.Path, string(body))
+
+	switch r.Method {
+	case http.MethodPost, http.MethodPut:
+		var dev deviceRequest
+		_ = xml.Unmarshal(body, &dev)
+		if dev.DeviceID == "" {
+			dev.DeviceID = deviceIDFromPath(r.URL.Path)
+		}
+		status := http.StatusOK
+		if r.Method == http.MethodPost {
+			status = http.StatusCreated
+		}
+		writeBoseXML(w, status, accountDeviceXML(dev))
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusOK)
+	case http.MethodGet:
+		writeBoseXML(w, http.StatusOK, accountDeviceXML(deviceRequest{DeviceID: deviceIDFromPath(r.URL.Path)}))
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func deviceIDFromPath(path string) string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] == "device" {
+			return parts[i+1]
+		}
+	}
+	return ""
+}
+
+func accountDeviceXML(dev deviceRequest) string {
+	now := time.Now().UTC().Format(time.RFC3339)
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><device deviceid="`)
+	_ = xml.EscapeText(&b, []byte(dev.DeviceID))
+	b.WriteString(`"><createdOn>` + now + `</createdOn><ipaddress>`)
+	_ = xml.EscapeText(&b, []byte(dev.IPAddress))
+	b.WriteString(`</ipaddress><name>`)
+	_ = xml.EscapeText(&b, []byte(dev.Name))
+	b.WriteString(`</name><updatedOn>` + now + `</updatedOn></device>`)
+	return b.String()
 }
 
 func parseAccountID(path, suffix string) string {
