@@ -177,6 +177,63 @@ func TestBuildMux_AccountFull_ParsesAccountID(t *testing.T) {
 	}
 }
 
+func TestBuildMux_AccountDevice_PairReturnsDeviceXML(t *testing.T) {
+	for _, path := range []string{"/streaming/account/1234567/device/", "/marge/streaming/account/1234567/device/"} {
+		mux := buildMux()
+		body := strings.NewReader(`<device deviceid="A0B1C2D3E4F5"><name>SoundTouch 10</name></device>`)
+		req := httptest.NewRequest(http.MethodPost, path, body)
+		rr := httptest.NewRecorder()
+
+		mux.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("%s: expected 201, got %d", path, rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), `deviceid="A0B1C2D3E4F5"`) {
+			t.Fatalf("%s: expected device id in body, got %s", path, rr.Body.String())
+		}
+	}
+}
+
+func TestBuildMux_AccountDevice_DeleteReturnsOK(t *testing.T) {
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodDelete, "/streaming/account/1234567/device/A0B1C2D3E4F5", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+}
+
+func TestBuildMux_AccountFull_HasNoDevices(t *testing.T) {
+	// The speaker must not find itself in <devices>: it then drops the
+	// account on the next boot but keeps LOCAL_INTERNET_RADIO and its local
+	// presets (see README, section 8.2).
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodGet, "/streaming/account/1234567/full", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "<devices></devices>") {
+		t.Fatalf("expected 200 with empty devices, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestBuildMux_DeviceGroup_ReturnsEmptyGroups(t *testing.T) {
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodGet, "/streaming/account/A0B1C2D3E4F5/device/A0B1C2D3E4F5/group/", nil)
+	rr := httptest.NewRecorder()
+
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "<groups/>") {
+		t.Fatalf("expected 200 with <groups/>, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
 func TestParseAccountID_EmptyReturnsUnknown(t *testing.T) {
 	got := parseAccountID("/marge/streaming/account//full", "/full")
 	if got != "unknown" {
