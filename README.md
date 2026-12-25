@@ -1,6 +1,19 @@
 Bose SoundTouch 10 - Radio Bridge
 ============================================
 
+## Summary
+
+Bose switched off its SoundTouch cloud on 2026-05-06, and the preset buttons on
+the SoundTouch 10 stopped playing internet radio overnight. This project brings
+them back: a small Go server emulates the handful of Bose cloud endpoints the
+speaker still calls and hands back the stream URL for each button. Run it on
+AWS Lambda (free tier covers home use) or on any machine on your network, configure the
+speaker once, and buttons 1–6 play your favourite stations again, with no app
+and no subscription. Want to skip the external server altogether? SSH access to
+the speaker is now solved, and the sister project
+[bose-soundTouch-10-radio-bridge-localhost](https://github.com/ChiliMonanta/bose-soundTouch-10-radio-bridge-localhost)
+runs the bridge directly on the speaker itself.
+
 ## Table Of Contents
 
 - [1. Purpose](#1-purpose)
@@ -15,7 +28,7 @@ Bose SoundTouch 10 - Radio Bridge
 - [10. Costs (AWS)](#10-costs-aws)
 - [11. Status](#11-status)
 - [12. Troubleshooting](#12-troubleshooting)
-- [13. Future Improvements (If SSH Access)](#13-future-improvements-if-ssh-access)
+- [13. Running on the Speaker (SSH Solved)](#13-running-on-the-speaker-ssh-solved)
 - [14. References](#14-references)
 - [15. License](#15-license)
 
@@ -591,14 +604,30 @@ aws logs tail /aws/lambda/bose-bridge --region eu-north-1 --follow
     still play: unplug the speaker for about 30 seconds and plug it back in.
     `sys reboot` alone did not bring the buttons back.
 
-## 13. Future Improvements (If SSH Access)
+## 13. Running on the Speaker (SSH Solved)
 
-On SoundTouch 10 firmware `26.0.1`, SSH access appears locked down in normal
-consumer mode.
+This section used to be a wish list: SSH on firmware `26.0.1` looked locked
+down in consumer mode, so running the bridge on the speaker itself was
+listed as a future improvement.
 
-If SSH access is available (for example via engineering firmware or an unlocked
-device), you can run the bridge directly on the speaker and remove the need for
-an external server.
+**SSH access is now solved.** You can get root SSH on the speaker, so the
+bridge can run on the device with no external server at all. That work
+lives in the sister project
+[bose-soundTouch-10-radio-bridge-localhost](https://github.com/ChiliMonanta/bose-soundTouch-10-radio-bridge-localhost):
+
+- Scripts to enable (and persist) root SSH on the speaker, see its
+  [docs/enable-ssh.md](https://github.com/ChiliMonanta/bose-soundTouch-10-radio-bridge-localhost/blob/main/docs/enable-ssh.md).
+- The bridge rewritten in Rust as a ~615 KB static binary that installs over
+  SSH, starts at boot, points the speaker at itself and pairs it automatically.
+- A built-in web page for searching web radio and assigning stations to
+  buttons 1–6.
+
+If you want a no-cloud setup, use that project. This repo is still the one to
+use if you'd rather run the bridge on AWS Lambda or another host.
+
+### Original notes: running the Go binary on the speaker
+
+The notes below are from before SSH was solved. They are kept for reference.
 
 Speaker OS details from extracted firmware (`26.0.1.46256.3990103`):
 
